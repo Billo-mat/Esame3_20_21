@@ -1,0 +1,104 @@
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import pymc3 as pm  # Se usi una versione recente e ricevi errore, usa: import pymc as pm
+import arviz as az
+
+# --- ESERCIZIO 1: Caricamento Dati ---
+data = []
+with open('hudson-bay-lynx-hare.csv', 'r') as f:
+    for line in f:
+        if line.startswith('#') or not line.strip():
+            continue
+        if 'Year' in line:
+            continue
+        # Normalizzazione separatori
+        line = line.replace(';', ',')
+        parts = [float(x) for x in line.split(',')]
+        data.append(parts)
+
+df = pd.DataFrame(data, columns=['Year', 'Lynx', 'Hare'])
+df['Year'] = df['Year'].astype(int)
+
+# --- ESERCIZIO 2: Plot Popolazioni ---
+plt.figure(figsize=(10, 5))
+plt.plot(df['Year'], df['Hare'], label='Hare (Dati)', marker='o')
+plt.plot(df['Year'], df['Lynx'], label='Lynx (Dati)', marker='s')
+plt.xticks(np.arange(1900, 1921, 2))
+plt.xlabel('Anno')
+plt.ylabel('Popolazione (migliaia)')
+plt.title('Popolazioni Lynx e Hare (1900-1920)')
+plt.legend()
+plt.grid(True)
+plt.show()
+
+# --- ESERCIZIO 3: Definizione Funzione e Calcolo Modello ---
+def e_approx_vl(epsilon: tuple[float, float], gamma: tuple[float, float],
+                t: np.ndarray,
+                init: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """Approssimazione di Euler per sistema Lotka-Volterra."""
+    assert epsilon[0] > 0 and epsilon[1] > 0
+    assert gamma[0] > 0 and gamma[1] > 0
+    assert init[0] > 0 and init[1] > 0
+
+    s = np.zeros_like(t) # Lynx
+    w = np.zeros_like(t) # Hare
+    s[0], w[0] = init
+    
+    for i in range(1, len(t)):
+        dt = t[i] - t[i-1]
+        s[i] = s[i-1] + dt*(epsilon[0] - gamma[1]*w[i-1])*s[i-1]
+        w[i] = w[i-1] + dt*(-epsilon[1] + gamma[0]*s[i-1])*w[i-1]
+    return s, w
+
+# Parametri modello
+t_scale = np.linspace(1900, 1920, 2000)
+eps = (0.55, 0.84)
+gam = (0.026, 0.028)
+initials = (4, 30)
+
+lynx_model, hare_model = e_approx_vl(eps, gam, t_scale, initials)
+
+# --- ESERCIZIO 4: Plot di Confronto ---
+plt.figure(figsize=(12, 6))
+plt.scatter(df['Year'], df['Hare'], color='blue', label='Observed Hare')
+plt.scatter(df['Year'], df['Lynx'], color='orange', label='Observed Lynx')
+plt.plot(t_scale, hare_model, 'b--', label='Model Hare', alpha=0.7)
+plt.plot(t_scale, lynx_model, 'r--', label='Model Lynx', alpha=0.7)
+plt.title('Confronto Dati Reali vs Modello Lotka-Volterra')
+plt.legend()
+plt.show()
+
+# --- ESERCIZIO 5: Definizione lv_error ---
+def lv_error(detailed: np.ndarray, observed: np.ndarray) -> float:
+    """Calcola l'errore medio tra serie dettagliata e osservata."""
+    n, m = len(detailed), len(observed)
+    indices = np.linspace(0, n - 1, m, dtype=int)
+    total_abs_diff = np.sum(np.abs(detailed[indices] - observed))
+    return total_abs_diff / m
+
+# --- ESERCIZIO 6: Calcolo Errori ---
+err_h = lv_error(hare_model, df['Hare'].values)
+err_l = lv_error(lynx_model, df['Lynx'].values)
+print(f"Errore medio Hare: {err_h:.2f}")
+print(f"Errore medio Lynx: {err_l:.2f}")
+
+# --- ESERCIZIO 7: Standardizzazione e Ratio ---
+def standardize(data: pd.Series) -> pd.Series:
+    return (data - data.mean()) / data.std()
+
+df['Hare_std'] = standardize(df['Hare'])
+df['Lynx_std'] = standardize(df['Lynx'])
+df['Ratio_std'] = df['Hare_std'] / df['Lynx_std']
+
+# --- ESERCIZIO 8: Modello Statistico con PyMC ---
+with pm.Model() as model:
+    mu = pm.Normal('mu', mu=0, sigma=1)
+    # Rimuoviamo eventuali valori inf/nan dal ratio per sicurezza
+    obs_data = df['Ratio_std'].replace([np.inf, -np.inf], np.nan).dropna().values
+    obs = pm.Normal('obs', mu=mu, sigma=1, observed=obs_data)
+    trace = pm.sample(1000, return_inferencedata=True)
+
+az.plot_posterior(trace)
+plt.title('Distribuzione Posteriore della Media del Ratio')
+plt.show()
